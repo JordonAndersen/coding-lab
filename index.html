@@ -600,6 +600,11 @@ body.auth-mode .main{display:flex;justify-content:center;padding-top:36px}
   max-width:calc(var(--nl-vw, 100vw) - 26px);
   display:none !important;
 }
+/* Keep the injected badge iframe hidden (not part of CodeLab's own UI) */
+iframe#nl-badge-frame{
+  display:none !important;
+  visibility:hidden !important;
+}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
