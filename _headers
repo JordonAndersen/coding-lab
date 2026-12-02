@@ -1,0 +1,30 @@
+# CodeLab security headers. Netlify reads this file from the publish folder.
+# Each page gets exactly one Content-Security-Policy (Netlify would combine duplicates).
+
+# Every response
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+
+# The app. script-src has no 'unsafe-inline' or 'unsafe-eval'.
+# Approved exceptions: 'wasm-unsafe-eval' (Python and SQL engines are WebAssembly) and
+# worker-src blob: (student JavaScript/TypeScript/Python runs in isolated workers).
+/
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/codemirror@5.65.20/ https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.1/ https://cdn.jsdelivr.net/pyodide/v0.26.4/full/ https://cdn.jsdelivr.net/npm/sql.js@1.16.0/ https://cdn.jsdelivr.net/npm/monaco-editor@0.57.0/esm/vs/languages/features/typescript/lib/; worker-src 'self' blob:; frame-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://cgkfwzyeismdinxgyxhl.supabase.co https://cdn.jsdelivr.net/pyodide/v0.26.4/full/; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'
+  X-Frame-Options: DENY
+
+/index.html
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/codemirror@5.65.20/ https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.1/ https://cdn.jsdelivr.net/pyodide/v0.26.4/full/ https://cdn.jsdelivr.net/npm/sql.js@1.16.0/ https://cdn.jsdelivr.net/npm/monaco-editor@0.57.0/esm/vs/languages/features/typescript/lib/; worker-src 'self' blob:; frame-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://cgkfwzyeismdinxgyxhl.supabase.co https://cdn.jsdelivr.net/pyodide/v0.26.4/full/; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'
+  X-Frame-Options: DENY
+
+# React preview sandbox. Only ever loaded in <iframe sandbox="allow-scripts"> (opaque origin:
+# no access to the app, storage or sign-in). blob: lets it run the student's compiled code.
+# No network access (no connect-src), no forms, embeddable only by CodeLab itself.
+/sandbox.html
+  Content-Security-Policy: default-src 'none'; script-src 'self' blob: https://cdn.jsdelivr.net/npm/react@18.3.1/ https://cdn.jsdelivr.net/npm/react-dom@18.3.1/ https://cdn.jsdelivr.net/npm/@babel/standalone@7.29.17/; style-src 'unsafe-inline'; img-src data: blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; object-src 'none'
+  X-Frame-Options: SAMEORIGIN
+
+/*.js
+  Cache-Control: public, max-age=0, must-revalidate

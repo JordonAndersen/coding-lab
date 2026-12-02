@@ -374,6 +374,85 @@ for n in [10, 100, 1000]:
     } finally { try { g.destroy(); } catch (e) {} }
   }
 
+  // ---- Isolated runners (Netlify build: CFG.isolatedRunners) ----
+  // Python runs in a dedicated Web Worker: student code there has no access to the page,
+  // localStorage or the sign-in session, and a runaway loop can be stopped by terminating it.
+  // This function is never called on the page: its source text becomes the worker script.
+  function pyWorkerMain() {
+    let py = null, loading = null;
+    const load = (indexURL) => loading || (loading = (async () => {
+      importScripts(indexURL + 'pyodide.js');
+      py = await self.loadPyodide({ indexURL });
+    })());
+    const harness = (fname) => `import json as __j\nif '${fname}' not in globals():\n    __out_json = 'NOFN'\nelse:\n    __res = []\n    for __t in __j.loads(__tests_json):\n        try:\n            __r = ${fname}(*__t['args'])\n            __res.append({'got': __j.loads(__j.dumps(__r)), 'undef': __r is None})\n        except Exception as __e:\n            __res.append({'error': type(__e).__name__ + ': ' + str(__e)})\n    __out_json = __j.dumps(__res)\n`;
+    self.onmessage = async (e) => {
+      const m = e.data || {};
+      if (m.type === 'load') {
+        try { await load(m.indexURL); self.postMessage({ type: 'ready' }); }
+        catch (err) { self.postMessage({ type: 'load-error', error: String((err && err.message) || err) }); }
+        return;
+      }
+      if (m.type !== 'run') return;
+      const out = [];
+      py.setStdout({ batched: (t) => out.push(t) });
+      py.setStderr({ batched: (t) => out.push('⚠ ' + t) });
+      const g = py.globals.get('dict')();
+      try {
+        await py.runPythonAsync(m.code, { globals: g });
+        let results = null;
+        if (m.tests) {
+          g.set('__tests_json', JSON.stringify(m.tests));
+          await py.runPythonAsync(harness(m.fname), { globals: g });
+          const j = g.get('__out_json');
+          results = j === 'NOFN' ? 'NOFN' : JSON.parse(j);
+        }
+        self.postMessage({ type: 'done', id: m.id, out: out.join('\n'), results });
+      } catch (err) {
+        self.postMessage({ type: 'done', id: m.id, out: out.join('\n'), error: String((err && err.message) || err) });
+      } finally { try { g.destroy(); } catch (x) {} }
+    };
+  }
+  let pyWorker = null, pyWorkerReady = null, pySeq = 0;
+  function stopPyWorker() { try { pyWorker && pyWorker.terminate(); } catch (e) {} pyWorker = null; pyWorkerReady = null; }
+  function startPyWorker(status) {
+    if (pyWorkerReady) return pyWorkerReady;
+    status && status('Loading the Python runtime (one-time download, about 10 MB)…');
+    const url = URL.createObjectURL(new Blob(['(' + pyWorkerMain.toString() + ')()'], { type: 'text/javascript' }));
+    const w = (pyWorker = new Worker(url));
+    URL.revokeObjectURL(url);
+    pyWorkerReady = new Promise((resolve, reject) => {
+      const onMsg = (e) => {
+        if (e.data.type === 'ready') { w.removeEventListener('message', onMsg); resolve(w); }
+        else if (e.data.type === 'load-error') { w.removeEventListener('message', onMsg); reject(new Error(e.data.error)); }
+      };
+      w.addEventListener('message', onMsg);
+      w.onerror = (e) => { e.preventDefault(); reject(new Error(e.message || 'Python worker failed to start')); };
+      w.postMessage({ type: 'load', indexURL: PYODIDE });
+    });
+    pyWorkerReady.catch(stopPyWorker);
+    return pyWorkerReady;
+  }
+  async function runPyIsolated(code, opts = {}, status) {
+    let w;
+    try { w = await startPyWorker(status); } catch (e) { return { out: '', error: 'Could not load Python: ' + e.message }; }
+    return new Promise((resolve) => {
+      const id = ++pySeq;
+      const timer = setTimeout(() => {
+        w.removeEventListener('message', onMsg); stopPyWorker();
+        resolve({ out: '', error: 'Stopped after 15 seconds. Is there an infinite loop? Python will restart on your next run.' });
+      }, 15000);
+      const onMsg = (e) => {
+        const r = e.data;
+        if (r.type !== 'done' || r.id !== id) return;
+        clearTimeout(timer); w.removeEventListener('message', onMsg);
+        if (r.results === 'NOFN') resolve({ out: r.out, error: `Function "${opts.fname}" was not found. Keep the function name from the starter code.` });
+        else resolve(r.error ? { out: r.out, error: cleanPyError(r.error) } : { out: r.out, results: r.results });
+      };
+      w.addEventListener('message', onMsg);
+      w.postMessage({ type: 'run', id, code, tests: opts.tests || null, fname: opts.fname || null });
+    });
+  }
+
   // TypeScript: the real compiler (5.9) and its standard library types, from Monaco's ESM build on jsDelivr.
   const TS_BASE = 'https://cdn.jsdelivr.net/npm/monaco-editor@0.57.0/esm/vs/languages/features/typescript/lib/';
   let tsReady = null;
@@ -446,7 +525,7 @@ for n in [10, 100, 1000]:
       status && status('Loading React and the JSX compiler…');
       reactReady = loadScript('https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js')
         .then(() => loadScript('https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js'))
-        .then(() => loadScript('https://cdn.jsdelivr.net/npm/@babel/standalone@7/babel.min.js'));
+        .then(() => loadScript('https://cdn.jsdelivr.net/npm/@babel/standalone@7.29.17/babel.min.js'));
       reactReady.catch(() => { reactReady = null; });
     }
     return reactReady;
@@ -504,6 +583,43 @@ for n in [10, 100, 1000]:
       await sleep(40);
     },
   };
+
+  // React runs in <iframe sandbox="allow-scripts"> (Netlify build): an opaque origin with no access to
+  // CodeLab's page, storage or sign-in. Messages are accepted only from that exact frame.
+  function reactSandbox(container) {
+    container.innerHTML = '';
+    container.classList.add('has-frame');
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('sandbox', 'allow-scripts');
+    iframe.title = 'Your React app (runs in a sandbox)';
+    iframe.className = 'react-frame';
+    iframe.src = 'sandbox.html';
+    container.appendChild(iframe);
+    let seq = 0, readyResolve;
+    const pending = new Map();
+    const ready = new Promise((r) => (readyResolve = r));
+    const onMsg = (e) => {
+      if (!iframe.isConnected) { window.removeEventListener('message', onMsg); return; }
+      if (e.source !== iframe.contentWindow || e.origin !== 'null') return;
+      const m = e.data || {};
+      if (m.codelab !== 'react-sandbox') return;
+      if (m.type === 'ready') readyResolve();
+      else if (m.type === 'height') iframe.style.height = Math.min(Math.max(Number(m.height) || 0, 120), 640) + 'px';
+      else if (m.type === 'react-result' && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+    };
+    window.addEventListener('message', onMsg);
+    return {
+      iframe,
+      async run(code, lessonId) {
+        await Promise.race([ready, sleep(30000).then(() => { throw new Error('The React preview took too long to load. Check your connection.'); })]);
+        const id = ++seq;
+        return Promise.race([
+          new Promise((resolve) => { pending.set(id, resolve); iframe.contentWindow.postMessage({ type: 'react-run', id, code, lessonId: lessonId || null }, '*'); }),
+          sleep(20000).then(() => ({ error: 'Stopped after 20 seconds. Is there an infinite loop?', timedOut: true })),
+        ]);
+      },
+    };
+  }
 
   /* ---------------- Docs Lens ---------------- */
   const matcherCache = {};
@@ -728,7 +844,7 @@ for n in [10, 100, 1000]:
       errMarks.forEach((h) => cm.removeLineClass(h, 'background', 'line-error'));
       errMarks = (list || []).filter((e) => e.line).map((e) => cm.addLineClass(e.line - 1, 'background', 'line-error'));
     }
-    const exec = (code, opts) => (lang === 'python' ? runPy(code, opts, status) : lang === 'typescript' ? runTS(code, opts, status) : runJS(code, opts));
+    const exec = (code, opts) => (lang === 'python' ? (CFG.isolatedRunners ? runPyIsolated : runPy)(code, opts, status) : lang === 'typescript' ? runTS(code, opts, status) : runJS(code, opts));
 
     async function runAlgo(code) {
       const ch = cfg.ch;
@@ -825,7 +941,30 @@ for n in [10, 100, 1000]:
       else { setBanner('good', '✓ Your result matches the expected result!'); wb.classList.add('flash'); setTimeout(() => wb.classList.remove('flash'), 1000); cfg.onResult && cfg.onResult(true, lang); }
     }
 
+    let rsb = null;
+    async function runReactIsolated(code, onlyRun) {
+      setBanner('info', rsb ? '⏳ Running…' : '⏳ Loading React and the JSX compiler…');
+      if (!rsb || !rsb.iframe.isConnected) rsb = reactSandbox(els.preview);
+      let r;
+      try { r = await rsb.run(code, !onlyRun && cfg.ex ? cfg.lessonId : null); } catch (e) { r = { error: e.message }; }
+      if (r.timedOut) rsb = null;
+      if (r.error) { setBanner('bad', '✗ ' + esc(r.error)); setOut(r.detail ? `<span class="fail">${esc(r.detail)}</span>` : ''); return; }
+      if (onlyRun || !cfg.ex) { setBanner(r.renderError ? 'bad' : null, r.renderError ? '✗ Render error' : ''); setOut(r.renderError ? `<span class="fail">${esc(r.renderError)}</span>` : ''); return; }
+      let html = '', passed = 0;
+      cfg.ex.tests.forEach((t, i) => {
+        const c = (r.checks || [])[i] || { ok: false, error: 'Check did not run' };
+        if (c.ok) passed++;
+        html += c.ok ? `<span class="pass">✓</span> ${esc(t.name)}\n` : `<span class="fail">✗</span> ${esc(t.name)}${c.error ? `\n    ${esc(c.error)}` : ''}\n`;
+      });
+      setOut(html);
+      const all = passed === cfg.ex.tests.length;
+      setBanner(all ? 'good' : 'bad', all ? '✓ All checks passed!' : `${passed} of ${cfg.ex.tests.length} checks passed.`);
+      if (all) { wb.classList.add('flash'); setTimeout(() => wb.classList.remove('flash'), 1000); }
+      cfg.onResult && cfg.onResult(all, lang);
+    }
+
     async function runReact(code, onlyRun) {
+      if (CFG.isolatedRunners) return runReactIsolated(code, onlyRun);
       try { await loadReact(status); } catch (e) { setBanner('bad', '✗ ' + esc(e.message)); return; }
       let compiled;
       try { compiled = compileReact(code); }
@@ -1239,7 +1378,7 @@ for n in [10, 100, 1000]:
         $('#loadSol', pr).addEventListener('click', () => wbApi.load(ex.solution));
       });
       const wbApi = workbench(bench, {
-        kind, ex, langs: [lg], lang: lg,
+        kind, ex, langs: [lg], lang: lg, lessonId: id,
         initial: () => st.code[lg] ?? starter,
         starter: () => starter,
         onCode: (x, code) => { if (code !== starter || st.code[lg] != null) { st.code[lg] = code; save(); } },

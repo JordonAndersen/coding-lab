@@ -4,4 +4,6 @@
 window.CODELAB_CONFIG = {
   supabaseUrl: 'https://cgkfwzyeismdinxgyxhl.supabase.co',
   supabaseKey: 'sb_publishable_iP7cXwI93lm3OmtL75bB6g_LiUVq5O8',
+  // Run student Python in an isolated worker and React in a sandboxed frame (works with the strict _headers CSP).
+  isolatedRunners: true,
 };

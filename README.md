@@ -73,6 +73,14 @@ Supabase → **Authentication**:
 
 > I'm not a lawyer. If you roll this out through a school or district, check its student-privacy requirements (for example FERPA and your state's student-data laws), and consider publishing a short privacy page that matches the table above.
 
+## Security headers (`_headers`)
+
+- **Main page:** `script-src` allows only CodeLab's own files and exact, version-pinned library paths on jsDelivr. No `'unsafe-inline'` or `'unsafe-eval'`, so injected scripts (including Netlify's badge) are blocked.
+- **Two approved exceptions:** `'wasm-unsafe-eval'` (the Python and SQL engines are WebAssembly) and `worker-src 'self' blob:` (student JavaScript, TypeScript and Python run in background workers).
+- **Student code is isolated:** Python runs in a worker and React runs in `sandbox.html` inside `<iframe sandbox="allow-scripts">`. Neither can read the page, cookies, saved progress or the sign-in session, and runaway code is stopped (15 s for Python, 20 s for React).
+- **`sandbox.html` has its own stricter policy:** no network access, no forms, and only CodeLab can embed it. Each page gets exactly one CSP, because Netlify would combine duplicates.
+- **Upgrading a library:** change its version in the code *and* in `_headers`, or the browser will block it.
+
 ## Keep in mind
 
 - **Free Supabase projects pause after about a week with no activity.** Upgrade to a paid plan, or open the dashboard to restore a paused project, before a class depends on it.
@@ -90,4 +98,6 @@ Supabase → **Authentication**:
 | `simple-*.js` | Simple-mode cards (277 bite-size steps across all 70 lessons) |
 | `harness.js` | Generates test programs for compiled languages |
 | `docs-map.js` | Links from code in the editor to official documentation |
-| `netlify.toml` | Netlify settings and security headers (CSP, HSTS, etc.) |
+| `_headers` | Security headers (Content-Security-Policy, HSTS, frame and referrer rules) |
+| `netlify.toml` | Netlify build settings (publish folder only; headers live in `_headers`) |
+| `sandbox.html`, `sandbox.js` | Sealed-off frame where student React code runs |
