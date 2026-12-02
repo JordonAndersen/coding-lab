@@ -591,6 +591,15 @@ body.auth-mode .main{display:flex;justify-content:center;padding-top:36px}
   .steps{overflow-x:auto} .step{flex:none}
   h1{font-size:1.6rem}
 }
+/* Keep injected .nl-wrap elements hidden (not part of CodeLab's own UI) */
+.nl-wrap{
+  flex-direction:column;
+  align-items:flex-end;
+  gap:10px;
+  width:max-content;
+  max-width:calc(var(--nl-vw, 100vw) - 26px);
+  display:none !important;
+}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
